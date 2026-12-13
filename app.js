@@ -103,6 +103,7 @@ function calcular(p) {
   const ingRec = state.ingresos.reduce((s, i) => s + ingresoRecurrente(i, p), 0);
   const movs = state.movimientos.filter(mv => enPeriodo(mv.fecha, p));
   const ingExtra = movs.filter(mv => mv.tipo === 'ingreso').reduce((s, mv) => s + +mv.monto, 0);
+  const porCobrar = movs.filter(mv => mv.tipo === 'ingreso' && mv.fecha > hoyISO()).reduce((s, mv) => s + +mv.monto, 0);
   const fijos = state.fijos.filter(f => diaEnPeriodo(f.dia, p));
   const totFijos = fijos.reduce((s, f) => s + +f.monto, 0);
   // Deudas: si ya registraste el pago mensual en este periodo cuenta lo pagado;
@@ -123,7 +124,7 @@ function calcular(p) {
   gastos.forEach(g => { porCat[g.categoria] = (porCat[g.categoria] || 0) + +g.monto; });
   fijos.forEach(f => { const c = f.categoria || 'Casa'; porCat[c] = (porCat[c] || 0) + +f.monto; });
 
-  return { ingRec, ingExtra, totFijos, totDeudas, totGastos, abonosExtra, entra, sale, queda: entra - sale, porCat };
+  return { ingRec, ingExtra, porCobrar, totFijos, totDeudas, totGastos, abonosExtra, entra, sale, queda: entra - sale, porCat };
 }
 
 function proximosPagos(dias = 10) {
@@ -201,7 +202,7 @@ function vResumen() {
 
     <div class="cards">
       <div class="card"><div class="k">Entra</div><div class="v pos">${money(c.entra)}</div>
-        <div class="d">Fijo ${money(c.ingRec)}${c.ingExtra ? ` · extra ${money(c.ingExtra)}` : ''}</div></div>
+        <div class="d">Fijo ${money(c.ingRec)}${c.ingExtra ? ` · extra ${money(c.ingExtra)}` : ''}${c.porCobrar ? ` <span class="warn">(⏳ ${money(c.porCobrar)} por cobrar)</span>` : ''}</div></div>
       <div class="card"><div class="k">Sale</div><div class="v neg">${money(c.sale)}</div>
         <div class="d">Fijos ${money(c.totFijos)} · deudas ${money(c.totDeudas + c.abonosExtra)} · gastos ${money(c.totGastos)}</div></div>
       <div class="card"><div class="k">Te queda</div><div class="v ${c.queda >= 0 ? 'pos' : 'neg'}">${money(c.queda)}</div>
@@ -264,7 +265,7 @@ function vMovimientos() {
     html += `
       <div class="item">
         <div class="badge">${ico}</div>
-        <div class="info"><div class="t">${esc(mv.nota || mv.categoria)}</div><div class="s">${esc(mv.categoria)}${mv.tipo === 'abono' ? (mv.mensual ? ' · pago de deuda' : ' · abono extra') : ''}</div></div>
+        <div class="info"><div class="t">${esc(mv.nota || mv.categoria)}</div><div class="s">${esc(mv.categoria)}${mv.tipo === 'abono' ? (mv.mensual ? ' · pago de deuda' : ' · abono extra') : ''}${mv.fecha > hoyISO() ? ` · <span class="warn">⏳ ${mv.tipo === 'ingreso' ? 'por cobrar' : 'pendiente'}</span>` : ''}</div></div>
         <div class="amt ${mv.tipo === 'ingreso' ? 'pos' : 'neg'}">${signo}${money(mv.monto)}</div>
         <div class="acts">
           ${mv.tipo !== 'abono' ? `<button class="icon-btn" data-act="edit-mov" data-id="${mv.id}" title="Editar">✏️</button>` : ''}
