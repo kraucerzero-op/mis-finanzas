@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Mis Finanzas</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <nav class="nav" id="nav">
+      <div class="brand">💰 <span>Mis Finanzas</span></div>
+      <button data-view="resumen" class="active"><span class="ico">📊</span><span class="lbl">Resumen</span></button>
+      <button data-view="movimientos"><span class="ico">🧾</span><span class="lbl">Movimientos</span></button>
+      <button data-view="ingresos"><span class="ico">💵</span><span class="lbl">Ingresos</span></button>
+      <button data-view="fijos"><span class="ico">📌</span><span class="lbl">Fijos</span></button>
+      <button data-view="deudas"><span class="ico">💳</span><span class="lbl">Deudas</span></button>
+      <button data-view="ajustes"><span class="ico">⚙️</span><span class="lbl">Ajustes</span></button>
+    </nav>
+
+    <main class="main" id="main"></main>
+  </div>
+
+  <button class="fab" id="fab" title="Agregar gasto">+</button>
+
+  <dialog id="modal">
+    <form method="dialog" id="modal-form">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn primary" id="modal-ok">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
