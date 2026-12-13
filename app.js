@@ -93,17 +93,29 @@ function ingresoRecurrente(ing, p) {
 }
 
 /* ---------------- Cálculos del resumen ---------------- */
+// d.inicio = 'YYYY-MM' del primer pago (opcional)
+const idxMes = (y, m) => y * 12 + m;
+const inicioIdx = d => { if (!d.inicio) return -Infinity; const [y, m] = d.inicio.split('-').map(Number); return idxMes(y, m - 1); };
+const deudaIniciada = (d, y, m) => idxMes(y, m) >= inicioIdx(d);
+const nombreMes = idx => `${MESES[((idx % 12) + 12) % 12]} ${Math.floor(idx / 12)}`;
+
 function calcular(p) {
   const ingRec = state.ingresos.reduce((s, i) => s + ingresoRecurrente(i, p), 0);
   const movs = state.movimientos.filter(mv => enPeriodo(mv.fecha, p));
   const ingExtra = movs.filter(mv => mv.tipo === 'ingreso').reduce((s, mv) => s + +mv.monto, 0);
   const fijos = state.fijos.filter(f => diaEnPeriodo(f.dia, p));
   const totFijos = fijos.reduce((s, f) => s + +f.monto, 0);
-  const deudas = state.deudas.filter(d => +d.saldo > 0 && diaEnPeriodo(d.dia, p));
-  const totDeudas = deudas.reduce((s, d) => s + Math.min(+d.minimo, +d.saldo), 0);
+  // Deudas: si ya registraste el pago mensual en este periodo cuenta lo pagado;
+  // si no, cuenta el pago esperado (solo si la deuda ya empezó y su día cae en el periodo).
+  let totDeudas = 0;
+  state.deudas.forEach(d => {
+    const pagos = movs.filter(mv => mv.tipo === 'abono' && mv.mensual && mv.deudaId === d.id);
+    if (pagos.length) totDeudas += pagos.reduce((s, mv) => s + +mv.monto, 0);
+    else if (+d.saldo > 0 && deudaIniciada(d, p.y, p.m) && diaEnPeriodo(d.dia, p)) totDeudas += Math.min(+d.minimo, +d.saldo);
+  });
   const gastos = movs.filter(mv => mv.tipo === 'gasto');
   const totGastos = gastos.reduce((s, mv) => s + +mv.monto, 0);
-  const abonosExtra = movs.filter(mv => mv.tipo === 'abono').reduce((s, mv) => s + +mv.monto, 0);
+  const abonosExtra = movs.filter(mv => mv.tipo === 'abono' && !mv.mensual).reduce((s, mv) => s + +mv.monto, 0);
 
   const entra = ingRec + ingExtra;
   const sale = totFijos + totDeudas + totGastos + abonosExtra;
@@ -117,17 +129,18 @@ function calcular(p) {
 function proximosPagos(dias = 10) {
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
   const lista = [];
-  const add = (nombre, monto, dia, ico) => {
+  const add = (nombre, monto, dia, ico, deuda) => {
     for (let k = 0; k < 2; k++) {
       const y = hoy.getFullYear(), m = hoy.getMonth() + k;
       const d = Math.min(Number(dia) || 1, diasEnMes(y, m));
       const fecha = new Date(y, m, d);
+      if (deuda && !deudaIniciada(deuda, fecha.getFullYear(), fecha.getMonth())) continue;
       const diff = Math.round((fecha - hoy) / 86400000);
       if (diff >= 0 && diff <= dias) { lista.push({ nombre, monto, fecha, diff, ico }); break; }
     }
   };
   state.fijos.forEach(f => add(f.nombre, +f.monto, f.dia, CATEGORIAS[f.categoria] || '📌'));
-  state.deudas.filter(d => +d.saldo > 0).forEach(d => add(`Pago ${d.acreedor}`, Math.min(+d.minimo, +d.saldo), d.dia, '💳'));
+  state.deudas.filter(d => +d.saldo > 0).forEach(d => add(`Pago ${d.acreedor}`, Math.min(+d.minimo, +d.saldo), d.dia, '💳', d));
   return lista.sort((a, b) => a.diff - b.diff);
 }
 
@@ -251,7 +264,7 @@ function vMovimientos() {
     html += `
       <div class="item">
         <div class="badge">${ico}</div>
-        <div class="info"><div class="t">${esc(mv.nota || mv.categoria)}</div><div class="s">${esc(mv.categoria)}${mv.tipo === 'abono' ? ' · abono a deuda' : ''}</div></div>
+        <div class="info"><div class="t">${esc(mv.nota || mv.categoria)}</div><div class="s">${esc(mv.categoria)}${mv.tipo === 'abono' ? (mv.mensual ? ' · pago de deuda' : ' · abono extra') : ''}</div></div>
         <div class="amt ${mv.tipo === 'ingreso' ? 'pos' : 'neg'}">${signo}${money(mv.monto)}</div>
         <div class="acts">
           ${mv.tipo !== 'abono' ? `<button class="icon-btn" data-act="edit-mov" data-id="${mv.id}" title="Editar">✏️</button>` : ''}
@@ -339,21 +352,26 @@ function vDeudas() {
       <button class="btn primary" data-act="add-deuda">+ Agregar</button></div>
     <div class="cards" style="grid-template-columns:1fr 1fr">
       <div class="card"><div class="k">Deuda total</div><div class="v neg">${money(tot)}</div></div>
-      <div class="card"><div class="k">Pagos mínimos al mes</div><div class="v warn">${money(minimos)}</div></div>
+      <div class="card"><div class="k">Pagos mensuales</div><div class="v warn">${money(minimos)}</div></div>
     </div>
     <div class="panel"><div class="list">
       ${state.deudas.map(d => {
         const meses = mesesParaLiquidar(d);
-        const txt = +d.saldo <= 0 ? '✅ Liquidada' : meses === Infinity ? '⚠️ Con el mínimo nunca la terminas' : `~${meses} mes(es) con el mínimo`;
+        const hoy = new Date();
+        const inicio = Math.max(inicioIdx(d), idxMes(hoy.getFullYear(), hoy.getMonth()));
+        const futura = inicioIdx(d) > idxMes(hoy.getFullYear(), hoy.getMonth());
+        const txt = +d.saldo <= 0 ? '✅ Liquidada' : meses === Infinity ? '⚠️ Con el mínimo nunca la terminas'
+          : `${meses} pago(s) · terminas en ${nombreMes(inicio + meses - 1)}`;
         return `
         <div class="item">
           <div class="badge">💳</div>
           <div class="info"><div class="t">${esc(d.acreedor)}</div>
-            <div class="s">Mín. ${money(d.minimo)} · día ${d.dia} · ${d.tasa || 0}% anual</div>
+            <div class="s">Pago ${money(d.minimo)} · día ${d.dia} · ${d.tasa || 0}% anual</div>
+            ${futura ? `<div class="s warn">Primer pago: ${d.dia} de ${nombreMes(inicioIdx(d))}</div>` : ''}
             <div class="s ${meses === Infinity ? 'neg' : ''}">${txt}</div></div>
           <div class="amt neg">${money(d.saldo)}</div>
           <div class="acts">
-            ${+d.saldo > 0 ? `<button class="icon-btn" data-act="abonar" data-id="${d.id}" title="Abonar">💸</button>` : ''}
+            ${+d.saldo > 0 ? `<button class="icon-btn" data-act="abonar" data-id="${d.id}" title="Registrar pago">💸</button>` : ''}
             <button class="icon-btn" data-act="edit-deuda" data-id="${d.id}">✏️</button>
             <button class="icon-btn" data-act="del-deuda" data-id="${d.id}">🗑️</button>
           </div>
@@ -394,7 +412,7 @@ function vAjustes() {
       <h3>Zona peligrosa</h3>
       <button class="btn danger" data-act="reset">Borrar todos los datos</button>
     </div>
-    <p class="sub" style="text-align:center">Mis Finanzas v1.0 · MXN</p>`;
+    <p class="sub" style="text-align:center">Mis Finanzas v1.1 · MXN</p>`;
 }
 
 /* ---------------- Modal genérico ---------------- */
@@ -511,29 +529,34 @@ function formDeuda(dd) {
     { row: [
       { name: 'tasa', label: 'Interés anual % (0 si no)', type: 'number', step: '0.01', max: 999, value: dd?.tasa ?? 0 },
       { name: 'dia', label: 'Día límite de pago', type: 'number', min: 1, max: 31, value: dd?.dia || 1, req: true }
-    ] }
+    ] },
+    { name: 'inicio', label: 'Mes del primer pago (vacío si ya empezaste)', type: 'month', value: dd?.inicio }
   ], d => {
     const saldo = parseFloat(d.saldo), min = monto(d.minimo);
     if (!(saldo >= 0)) return 'Saldo inválido';
     if (!min) return 'Escribe el pago mensual';
     const obj = { acreedor: d.acreedor.trim(), saldo: Math.round(saldo * 100) / 100, minimo: min,
-      tasa: Math.max(0, parseFloat(d.tasa) || 0), dia: Math.min(31, Math.max(1, parseInt(d.dia) || 1)) };
+      tasa: Math.max(0, parseFloat(d.tasa) || 0), dia: Math.min(31, Math.max(1, parseInt(d.dia) || 1)),
+      inicio: /^\d{4}-\d{2}$/.test(d.inicio) ? d.inicio : '' };
     dd ? Object.assign(dd, obj) : state.deudas.push({ id: uid(), ...obj });
     toast('Deuda guardada');
   });
 }
 
 function formAbono(dd) {
-  abrirModal(`Abonar a ${dd.acreedor}`, [
-    { name: 'monto', label: `Monto del abono (saldo: ${money(dd.saldo)})`, type: 'money', req: true },
+  abrirModal(`Pagar a ${dd.acreedor}`, [
+    { name: 'clase', label: 'Tipo de pago', options: { mensual: 'Pago del mes', extra: 'Abono extra (adelanto)' }, value: 'mensual' },
+    { name: 'monto', label: `Monto (saldo: ${money(dd.saldo)})`, type: 'money', value: Math.min(+dd.minimo, +dd.saldo), req: true },
     { name: 'fecha', label: 'Fecha', type: 'date', value: hoyISO(), req: true }
   ], d => {
     const m = monto(d.monto); if (!m) return 'Escribe un monto válido';
     const real = Math.min(m, +dd.saldo);
+    const mensual = d.clase === 'mensual';
     dd.saldo = Math.round((dd.saldo - real) * 100) / 100;
-    state.movimientos.push({ id: uid(), tipo: 'abono', monto: real, categoria: dd.acreedor, fecha: d.fecha, nota: `Abono a ${dd.acreedor}`, deudaId: dd.id });
-    toast(dd.saldo <= 0 ? `🎉 ¡Liquidaste ${dd.acreedor}!` : 'Abono registrado');
-  }, '<p class="tip" style="margin-top:-6px">Úsalo para pagos <b>extra</b> al mínimo. El mínimo ya se cuenta solo en el resumen.</p>');
+    state.movimientos.push({ id: uid(), tipo: 'abono', mensual, monto: real, categoria: dd.acreedor, fecha: d.fecha,
+      nota: `${mensual ? 'Pago mensual' : 'Abono extra'} a ${dd.acreedor}`, deudaId: dd.id });
+    toast(dd.saldo <= 0 ? `🎉 ¡Liquidaste ${dd.acreedor}!` : 'Pago registrado');
+  }, '<p class="tip" style="margin-top:-6px">Registra aquí cada pago para que baje el saldo.</p>');
 }
 
 /* ---------------- Eventos ---------------- */
