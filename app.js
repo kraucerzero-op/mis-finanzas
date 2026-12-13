@@ -12,7 +12,7 @@ const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto'
 const CATEGORIAS = {
   'Comida': '🍔', 'Súper': '🛒', 'Transporte': '🚗', 'Gasolina': '⛽', 'Casa': '🏠',
   'Servicios': '💡', 'Suscripciones': '📺', 'Salud': '💊', 'Ropa': '👕', 'Diversión': '🎉',
-  'Educación': '📚', 'Regalos': '🎁', 'Otros': '📦'
+  'Educación': '📚', 'Regalos': '🎁', 'Mascotas': '🐶', 'Otros': '📦'
 };
 const CAT_INGRESO = { 'Sueldo': '💵', 'Extra': '✨', 'Venta': '🏷️', 'Reembolso': '↩️', 'Otros': '📦' };
 const FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual' };
@@ -99,12 +99,18 @@ const inicioIdx = d => { if (!d.inicio) return -Infinity; const [y, m] = d.inici
 const deudaIniciada = (d, y, m) => idxMes(y, m) >= inicioIdx(d);
 const nombreMes = idx => `${MESES[((idx % 12) + 12) % 12]} ${Math.floor(idx / 12)}`;
 
+// Gastos fijos: mensuales (un pago en su día) o quincenales (presupuesto que se repite cada quincena)
+const fijoMensual = f => f.frecuencia === 'quincenal' ? +f.monto * 2 : +f.monto;
+const fijoEnPeriodo = (f, p) => f.frecuencia === 'quincenal'
+  ? (p.tipo === 'quincena' ? +f.monto : +f.monto * 2)
+  : (diaEnPeriodo(f.dia, p) ? +f.monto : 0);
+
 function calcular(p) {
   const ingRec = state.ingresos.reduce((s, i) => s + ingresoRecurrente(i, p), 0);
   const movs = state.movimientos.filter(mv => enPeriodo(mv.fecha, p));
   const ingExtra = movs.filter(mv => mv.tipo === 'ingreso').reduce((s, mv) => s + +mv.monto, 0);
   const porCobrar = movs.filter(mv => mv.tipo === 'ingreso' && mv.fecha > hoyISO()).reduce((s, mv) => s + +mv.monto, 0);
-  const fijos = state.fijos.filter(f => diaEnPeriodo(f.dia, p));
+  const fijos = state.fijos.map(f => ({ ...f, monto: fijoEnPeriodo(f, p) })).filter(f => f.monto > 0);
   const totFijos = fijos.reduce((s, f) => s + +f.monto, 0);
   // Deudas: si ya registraste el pago mensual en este periodo cuenta lo pagado;
   // si no, cuenta el pago esperado (solo si la deuda ya empezó y su día cae en el periodo).
@@ -140,7 +146,7 @@ function proximosPagos(dias = 10) {
       if (diff >= 0 && diff <= dias) { lista.push({ nombre, monto, fecha, diff, ico }); break; }
     }
   };
-  state.fijos.forEach(f => add(f.nombre, +f.monto, f.dia, CATEGORIAS[f.categoria] || '📌'));
+  state.fijos.filter(f => f.frecuencia !== 'quincenal').forEach(f => add(f.nombre, +f.monto, f.dia, CATEGORIAS[f.categoria] || '📌'));
   state.deudas.filter(d => +d.saldo > 0).forEach(d => add(`Pago ${d.acreedor}`, Math.min(+d.minimo, +d.saldo), d.dia, '💳', d));
   return lista.sort((a, b) => a.diff - b.diff);
 }
@@ -316,8 +322,8 @@ function vIngresos() {
 
 /* ---------------- Vista: Gastos fijos ---------------- */
 function vFijos() {
-  const tot = state.fijos.reduce((s, f) => s + +f.monto, 0);
-  const lista = [...state.fijos].sort((a, b) => a.dia - b.dia);
+  const tot = state.fijos.reduce((s, f) => s + fijoMensual(f), 0);
+  const lista = [...state.fijos].sort((a, b) => (a.frecuencia === 'quincenal') - (b.frecuencia === 'quincenal') || a.dia - b.dia);
   return `
     <div class="head"><div><h1>Gastos fijos</h1><div class="sub">Renta, servicios, suscripciones…</div></div>
       <button class="btn primary" data-act="add-fijo">+ Agregar</button></div>
@@ -329,8 +335,8 @@ function vFijos() {
       ${lista.map(f => `
         <div class="item">
           <div class="badge">${CATEGORIAS[f.categoria] || '📌'}</div>
-          <div class="info"><div class="t">${esc(f.nombre)}</div><div class="s">Día ${f.dia} de cada mes · ${esc(f.categoria)}</div></div>
-          <div class="amt neg">${money(f.monto)}</div>
+          <div class="info"><div class="t">${esc(f.nombre)}</div><div class="s">${f.frecuencia === 'quincenal' ? 'Cada quincena' : `Día ${f.dia} de cada mes`} · ${esc(f.categoria)}</div></div>
+          <div class="amt neg">${money(f.monto)}${f.frecuencia === 'quincenal' ? '<div class="s" style="text-align:right">/quincena</div>' : ''}</div>
           <div class="acts">
             <button class="icon-btn" data-act="edit-fijo" data-id="${f.id}">✏️</button>
             <button class="icon-btn" data-act="del-fijo" data-id="${f.id}">🗑️</button>
@@ -507,14 +513,15 @@ function formFijo(f) {
   abrirModal(f ? 'Editar gasto fijo' : 'Nuevo gasto fijo', [
     { name: 'nombre', label: 'Nombre', value: f?.nombre, req: true, ph: 'Ej. Renta, Internet, Netflix' },
     { row: [
-      { name: 'monto', label: 'Monto al mes (MXN)', type: 'money', value: f?.monto, req: true },
-      { name: 'dia', label: 'Día de pago', type: 'number', min: 1, max: 31, value: f?.dia || 1, req: true }
+      { name: 'monto', label: 'Monto por pago (MXN)', type: 'money', value: f?.monto, req: true },
+      { name: 'frecuencia', label: 'Cada cuándo', options: { mensual: 'Mensual', quincenal: 'Cada quincena' }, value: f?.frecuencia || 'mensual' }
     ] },
+    { name: 'dia', label: 'Día de pago (solo mensuales)', type: 'number', min: 1, max: 31, value: f?.dia || 1, req: true },
     { name: 'categoria', label: 'Categoría', options: catOpts(CATEGORIAS), value: f?.categoria || 'Servicios' }
   ], d => {
     const m = monto(d.monto); if (!m) return 'Escribe un monto válido';
     const dia = Math.min(31, Math.max(1, parseInt(d.dia) || 1));
-    const obj = { nombre: d.nombre.trim(), monto: m, dia, categoria: d.categoria };
+    const obj = { nombre: d.nombre.trim(), monto: m, dia, categoria: d.categoria, frecuencia: d.frecuencia === 'quincenal' ? 'quincenal' : 'mensual' };
     f ? Object.assign(f, obj) : state.fijos.push({ id: uid(), ...obj });
     toast('Gasto fijo guardado');
   });
